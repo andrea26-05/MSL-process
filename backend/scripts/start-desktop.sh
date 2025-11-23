@@ -19,4 +19,4 @@ echo ""
 cd "$(dirname "$0")/.."
 
 # Iniciar Julia con threads
-julia -t $NUM_CORES server.jl
+julia --project=. -t $NUM_CORES server.jl
