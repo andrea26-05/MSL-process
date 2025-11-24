@@ -47,41 +47,53 @@ end
 """
     leer_volumen_nifti(filepath::String) -> (Array{Float64, 3}, Tuple{Float64, Float64, Float64})
 
-Lee un archivo NIfTI y retorna el volumen 3D y las dimensiones de voxel.
+Lee NIfTI (.nii o .nii.gz) con tolerancia total a archivos mal nombrados.
 """
 function leer_volumen_nifti(filepath::String)
-    try
-        if endswith(filepath, ".gz")
+    # Caso 1: Tiene extensión .gz → intentar descompresión real
+    if endswith(lowercase(filepath), ".gz")
+        println("    Intentando leer como .nii.gz comprimido...")
+        try
             decompressed = open(filepath, "r") do io
                 transcode(GzipDecompressor, read(io))
             end
-            
+
             temp_path = tempname() * ".nii"
             write(temp_path, decompressed)
             
             nii = niread(temp_path, mmap=false)
+            rm(temp_path, force=true)
+
             volumen = Float64.(nii.raw)
-            pixdim = nii.header.pixdim
-            voxel_dims = (Float64(pixdim[2]), Float64(pixdim[3]), Float64(pixdim[4]))
-            
-            try
-                sleep(0.05)
-                rm(temp_path, force=true)
-            catch
+            pixdim = nii.header.pixdim[2:4]
+            voxel_dims = (Float64(pixdim[1]), Float64(pixdim[2]), Float64(pixdim[3]))
+
+            println("    Lectura exitosa como .nii.gz (descomprimido)")
+            return volumen, voxel_dims
+
+        catch e
+            if isa(e, CodecZlib.ZlibError) || occursin("incorrect header check", string(e)) || 
+               isa(e, SystemError) || occursin("zlib", lowercase(string(e)))
+                
+                println("    Advertencia: No es un .gz válido → leyendo directamente como .nii")
+                # ← ¡Continuamos al caso 2!
+            else
+                println("    Error inesperado al descomprimir: $e")
+                rethrow(e)
             end
-            
-            return volumen, voxel_dims
-        else
-            nii = niread(filepath, mmap=false)
-            volumen = Float64.(nii.raw)
-            pixdim = nii.header.pixdim
-            voxel_dims = (Float64(pixdim[2]), Float64(pixdim[3]), Float64(pixdim[4]))
-            
-            return volumen, voxel_dims
         end
-    catch e
-        throw(ErrorException("Error leyendo NIfTI: $e"))
+    else
+        println("    Leyendo archivo .nii (sin compresión)...")
     end
+
+    # Caso 2: Lectura directa como .nii (con o sin .gz en el nombre)
+    nii = niread(filepath, mmap=false)
+    volumen = Float64.(nii.raw)
+    pixdim = nii.header.pixdim[2:4]
+    voxel_dims = (Float64(pixdim[1]), Float64(pixdim[2]), Float64(pixdim[3]))
+
+    println("    Lectura exitosa como .nii (directa)")
+    return volumen, voxel_dims
 end
 
 """

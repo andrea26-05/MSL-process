@@ -22,6 +22,9 @@ export default function LabMedicoApp() {
   const [parallelMode, setParallelMode] = useState(false);
   const [radiomicsRunning, setRadiomicsRunning] = useState(false);
   const [radiomicsResults, setRadiomicsResults] = useState(null);
+  const [tiempoTotal, setTiempoTotal] = useState(null);
+  const [modoUsado, setModoUsado] = useState("");
+  const [tiempoPromedio, setTiempoPromedio] = useState(null);
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [selectedFolders, setSelectedFolders] = useState([]);
   const [radiomicsProgress, setRadiomicsProgress] = useState(0);
@@ -803,7 +806,7 @@ console.log('🔌 Backend Julia:', JULIA_API);
 
   const handleStartStatistics = async () => {
   // Validación inicial: debe haber archivos seleccionados
-  if (selectedFiles.length === 0) {
+  if (selectedFiles.length === 0 && !multipleFilesMode) {
     alert('⚠️  Debes seleccionar archivos de al menos 2 grupos diferentes');
     return;
   }
@@ -981,49 +984,66 @@ console.log('🔌 Backend Julia:', JULIA_API);
       [testKey]: !prev[testKey]
     }));
   };
-
+  
   const handleStartRadiomics = async () => {
-    const filesToAnalyze = multipleFilesMode 
-      ? selectedFiles.length > 0 
-        ? selectedFiles 
-        : extractAllCompatibleFiles(projectStructure || {})
-      : selectedFile 
-        ? [selectedFile] 
-        : [];
-
-    if (filesToAnalyze.length === 0) {
-      alert('No hay archivos seleccionados');
+    if (selectedFiles.length === 0 && !multipleFilesMode) {
+      alert('Selecciona al menos un archivo');
       return;
     }
-
+    
     setRadiomicsRunning(true);
     setRadiomicsResults(null);
-
+    setTiempoTotal(null);      // ← Resetear
+    setModoUsado("");             // ← Resetear
+    setTiempoPromedio(null);      // ← Resetear
+    
+    // Simulación de progreso
+    progressIntervalRef.current = setInterval(() => {
+      setRadiomicsProgress(prev => Math.min(prev + Math.random() * 12, 94));
+    }, 800);
+    
     try {
+      const filesToProcess = selectedFiles.length > 0 ? selectedFiles : extractAllCompatibleFiles(projectStructure);
+      const filenames = filesToProcess.map(f => f.name);
+      
       const response = await fetch(`${JULIA_API}/api/analisis-radiomico`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          archivos: filesToAnalyze.map(f => f.name),
-          modo_paralelo: parallelMode
-        })
-      });
+        archivos: filenames,
+        modo_paralelo: parallelMode
+      })
+    
+    });
+    
+    const result = await response.json();
 
-      const result = await response.json();
+    clearInterval(progressIntervalRef.current);
+    setRadiomicsProgress(100);
+
+    if (result.success) {
+      setRadiomicsResults(result.resultados || []);
       
-      if (result.success) {
-        setRadiomicsResults(result.resultados);
-        alert(`✅ Análisis completado\n${filesToAnalyze.length} archivo(s) procesado(s)`);
-      } else {
-        alert(`❌ Error: ${result.error}`);
-      }
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Error de conexión');
-    } finally {
-      setRadiomicsRunning(false);
+      // ← CAPTURAR TIEMPO Y MODO
+      setTiempoTotal(result.tiempo_total);
+      setModoUsado(result.modo_usado === "paralelo" ? "Paralelo" : "Lineal");
+      
+      const exitosos = result.archivos_exitosos || 0;
+      const total = result.tiempo_total || 0;
+      setTiempoPromedio(exitosos > 0 ? (total / exitosos).toFixed(2) : null);
+      
+    } else {
+      alert(`Error: ${result.error || 'Error desconocido'}`);
     }
-  };
+  } catch (error) {
+    clearInterval(progressIntervalRef.current);
+    console.error('Error en análisis radiómico:', error);
+    alert('Error de conexión con el servidor Julia');
+  } finally {
+    setRadiomicsRunning(false);
+    setTimeout(() => setRadiomicsProgress(0), 1000);
+  }
+};
 
   // ============================================================================
   // RENDERIZADO PRINCIPAL
@@ -1439,92 +1459,115 @@ console.log('🔌 Backend Julia:', JULIA_API);
                     <div className="flex-1 flex flex-col min-w-0">
                       {radiomicsResults ? (
                         <>
-                          <h3 className="text-lg font-semibold text-gray-700 mb-3">Resultados</h3>
-                          <div className="flex-1 overflow-auto bg-white rounded-lg border border-gray-200">
-                            <table className="min-w-full divide-y divide-gray-200">
-                              <thead className="bg-gray-50 sticky top-0">
-                                <tr>
-                                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Archivo
-                                  </th>
-                                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Características
-                                  </th>
-                                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Estado
-                                  </th>
-                                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                    Acción
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody className="bg-white divide-y divide-gray-200">
-                                {radiomicsResults.map((result, idx) => (
-                                  <React.Fragment key={idx}>
-                                    <tr className="hover:bg-gray-50">
-                                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                                        {result.archivo}
-                                      </td>
-                                      <td className="px-6 py-4 text-sm text-gray-500">
-                                        {result.num_caracteristicas || '-'} features
-                                      </td>
-                                      <td className="px-6 py-4 whitespace-nowrap">
-                                        <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                                          result.success 
-                                            ? 'bg-green-100 text-green-800' 
-                                            : 'bg-red-100 text-red-800'
-                                        }`}>
-                                          {result.success ? '✓ Completado' : '✗ Error'}
-                                        </span>
-                                      </td>
-                                      <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                        {result.success && (
-                                          <button
-                                            onClick={() => setExpandedResult(expandedResult === idx ? null : idx)}
-                                            className="text-blue-600 hover:text-blue-800 font-medium">
-                                            {expandedResult === idx ? '▼ Ocultar' : '▶ Ver detalles'}
-                                          </button>
-                                        )}
-                                      </td>
-                                    </tr>
-                                    {expandedResult === idx && result.success && (
-                                      <tr>
-                                        <td colSpan="4" className="px-6 py-4 bg-gray-50">
-                                          <div className="space-y-3">
-                                            {result.caracteristicas && Object.entries(result.caracteristicas).map(([categoria, features]) => (
-                                              <div key={categoria} className="border-l-4 border-blue-500 pl-4">
-                                                <h4 className="font-semibold text-gray-700 mb-2 capitalize">
-                                                  {categoria.replace(/_/g, ' ')}
-                                                </h4>
-                                                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
-                                                  {Object.entries(features).map(([key, value]) => (
-                                                    <div key={key} className="bg-white p-2 rounded">
-                                                      <span className="text-gray-600">{key}:</span>{' '}
-                                                      <span className="font-medium text-gray-900">
-                                                        {typeof value === 'number' ? value.toFixed(4) : value}
-                                                      </span>
-                                                    </div>
-                                                  ))}
-                                                </div>
-                                              </div>
-                                            ))}
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    )}
-                                  </React.Fragment>
-                                ))}
-                              </tbody>
-                            </table>
+                        {/* ← NUEVO: BARRA DE TIEMPO Y ESTADO */}
+                        {tiempoTotal !== null && (
+                          <div className="mb-6 p-5 bg-gradient-to-r from-emerald-50 to-teal-50 rounded-xl border border-emerald-200 shadow-md">
+                            <div className="flex items-center justify-between flex-wrap gap-4">
+                              <div className="flex items-center gap-3">
+            <div className="text-4xl">Análisis completado</div>
+          </div>
+          <div className="text-right space-y-1">
+            <div className="text-2xl font-bold text-emerald-700">
+              {tiempoTotal.toFixed(2)} segundos
+            </div>
+            <div className="text-sm text-emerald-600">
+              Modo: <strong>{modoUsado}</strong>
+              {tiempoPromedio && <> • Promedio por archivo: {tiempoPromedio}s</>}
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+
+    <h3 className="text-xl font-bold text-gray-800 mb-4">Resultados del Análisis Radiómico</h3>
+    
+    <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
+      <table className="min-w-full divide-y divide-gray-200">
+        <thead className="bg-gray-50">
+          <tr>
+            <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Archivo
+            </th>
+            <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Características
+            </th>
+            <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Estado
+            </th>
+            <th className="px-6 py-4 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              Acción
+            </th>
+          </tr>
+        </thead>
+        <tbody className="bg-white divide-y divide-gray-200">
+          {radiomicsResults.map((result, idx) => (
+            <React.Fragment key={idx}>
+              <tr className="hover:bg-gray-50 transition">
+                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                  {result.archivo}
+                </td>
+                <td className="px-6 py-4 text-sm text-gray-500">
+                  {result.num_caracteristicas || '-'} features
+                </td>
+                <td className="px-6 py-4 whitespace-nowrap">
+                  <span className={`px-3 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                    result.success 
+                      ? 'bg-green-100 text-green-800' 
+                      : 'bg-red-100 text-red-800'
+                  }`}>
+                    {result.success ? 'Completado' : 'Error'}
+                  </span>
+                </td>
+                <td className="px-6 py-4 whitespace-nowrap text-sm">
+                  {result.success && (
+                    <button
+                      onClick={() => setExpandedResult(expandedResult === idx ? null : idx)}
+                      className="text-indigo-600 hover:text-indigo-800 font-medium transition">
+                      {expandedResult === idx ? 'Ocultar' : 'Ver detalles'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+              
+              {/* Detalles expandidos */}
+              {expandedResult === idx && result.success && (
+                <tr>
+                  <td colSpan="4" className="px-6 py-6 bg-gray-50">
+                    <div className="space-y-6">
+                      {result.caracteristicas && Object.entries(result.caracteristicas).map(([categoria, features]) => (
+                        <div key={categoria} className="border-l-4 border-indigo-500 pl-5">
+                          <h4 className="font-bold text-gray-800 mb-3 capitalize text-lg">
+                            {categoria.replace(/_/g, ' ')}
+                          </h4>
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                            {Object.entries(features).map(([key, value]) => (
+                              <div key={key} className="bg-white p-3 rounded-lg border border-gray-200">
+                                <span className="text-gray-600 font-medium">{key}:</span>{' '}
+                                <span className="font-semibold text-gray-900">
+                                  {typeof value === 'number' ? value.toFixed(4) : value}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                        </>
-                      ) : (
-                        <div className="flex-1 flex items-center justify-center">
-                          <p className="text-gray-400 text-lg">
-                            Selecciona archivos e inicia el análisis
-                          </p>
                         </div>
-                      )}
+                      ))}
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </React.Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </>
+) : (
+  <div className="flex-1 flex items-center justify-center">
+    <p className="text-gray-400 text-lg">
+      Selecciona archivos e inicia el análisis
+    </p>
+  </div>
+)}
                     </div>
                   </div>
                 )}
